@@ -1,0 +1,56 @@
+name: Setup ngrok and Remote Desktop
+
+on:
+  workflow_dispatch:  # Only manual trigger
+
+jobs:
+  setup-ngrok:
+    runs-on: windows-latest
+    timeout-minutes: 360  # 6 hours max
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v3
+
+      - name: Download ngrok
+        run: |
+          Invoke-WebRequest https://bin.equinox.io/c/4VmDzA7iaHb/ngrok-stable-windows-amd64.zip -OutFile ngrok.zip
+          Expand-Archive ngrok.zip -DestinationPath .
+          Copy-Item .\ngrok.exe C:\Windows\System32\ngrok.exe
+
+      - name: Authenticate ngrok
+        run: ngrok authtoken $Env:NGROK_AUTH_TOKEN
+        env:
+          NGROK_AUTH_TOKEN: ${{ secrets.NGROK_AUTH_TOKEN }}
+
+      - name: Enable Remote Desktop
+        run: |
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server" -Name "fDenyTSConnections" -Value 0
+          Enable-NetFirewallRule -DisplayGroup "Remote Desktop"
+          Set-ItemProperty -Path "HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp" -Name "UserAuthentication" -Value 1
+
+      - name: Set Password for runneradmin
+        run: |
+          $secPass = ConvertTo-SecureString "P@ssw0rd!" -AsPlainText -Force
+          Set-LocalUser -Name "runneradmin" -Password $secPass
+
+      - name: Start ngrok tunnel (TCP 3389)
+        run: Start-Process ngrok -ArgumentList "tcp 3389" -WindowStyle Hidden
+
+      - name: Show RDP Address
+        run: |
+          Start-Sleep -Seconds 15
+          $tunnels = Invoke-RestMethod -Uri http://127.0.0.1:4040/api/tunnels
+          $addr = ($tunnels.tunnels | Where-Object { $_.proto -eq "tcp" }).public_url
+          Write-Output "======================================"
+          Write-Output "✅ RDP Address: $addr"
+          Write-Output "💻 User: runneradmin"
+          Write-Output "🔑 Pass: P@ssw0rd!"
+          Write-Output "======================================"
+
+      - name: Keep Alive (6 hours)
+        run: |
+          for ($i = 0; $i -lt 360; $i++) {
+            Write-Output "🟢 Alive... Minute: $i"
+            Start-Sleep -Seconds 60
+          }
